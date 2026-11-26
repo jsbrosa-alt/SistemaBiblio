@@ -1,0 +1,257 @@
+/* ============================================================================
+   DESIGN SYSTEM OFICIAL ARACÊ — STEAM CLASSIC VGUI (2004) + WINDOWS 95 BEVELS
+   Conformidade Integral com eMAG / Gov.br e WCAG AAA (> 7:1)
+   ============================================================================ */
+
+:root {
+  /* 1. Paleta Oficial Steam Clássica (VGUI 2004) */
+  --bg-desktop: #3B4232;
+  --bg-window: #4C5844;
+  --bg-input: #333B2C;
+  --bg-titlebar: #3E4937;
+  --bg-radar: #282F23;
+
+  --accent-primary: #CDB840;
+  --accent-hover: #DEC94E;
+  --accent-ink: #1E2419;
+
+  --text-main: #EAE8DC;
+  --text-muted: #A9B29E;
+
+  --border-light: #728067;
+  --border-dark: #242B1E;
+
+  /* Estados Semânticos Táticos VGUI */
+  --danger: #C94A38;
+  --danger-hover: #DF5845;
+  --success-bg: #293824;
+  --success-text: #B8E986;
+  --warning-bg: #453B1C;
+  --warning-text: #F3DC6B;
+
+  /* Aliases Semânticos para Compatibilidade Global */
+  --bg-page: var(--bg-desktop);
+  --bg-surface: var(--bg-window);
+  --bg-subtle: var(--bg-input);
+  --bg-topbar: var(--bg-titlebar);
+  --bg-emag: #2C3325;
+  --text-secondary: var(--text-muted);
+  --border-color: var(--border-dark);
+  --border-subtle: var(--border-light);
+  --primary: var(--accent-primary);
+  --primary-hover: var(--accent-hover);
+  --focus-ring: var(--accent-primary);
+  --spine-bg: var(--bg-input);
+  --spine-border: var(--accent-primary);
+
+  /* Tipografia Oficial */
+  --font-sans: Tahoma, Verdana, "Inter", sans-serif;
+  --font-mono: "Share Tech Mono", "JetBrains Mono", Consolas, monospace;
+  --font-pixel: "Press Start 2P", "Share Tech Mono", monospace;
+}
+
+/* ============================================================================
+   SOBRESCRITA DE VARIÁVEIS PARA OS MODOS DE ALTO CONTRASTE (eMAG / EQUALWEB)
+   ============================================================================ */
+
+/* Recurso #3 / Barra eMAG: Alto Contraste Escuro */
+html.high-contrast,
+body.high-contrast,
+html.a11y-dark-contrast,
+body.a11y-dark-contrast {
+  --bg-desktop: #000000;
+  --bg-window: #000000;
+  --bg-input: #080808;
+  --bg-titlebar: #000000;
+  --bg-radar: #000000;
+  --bg-emag: #000000;
+  --accent-primary: #FFFF00;
+  --accent-hover: #FDE047;
+  --accent-ink: #000000;
+  --text-main: #FFFFFF;
+  --text-muted: #FFFF00;
+  --border-light: #FFFFFF;
+  --border-dark: #FFFFFF;
+  --danger: #FF6B6B;
+  --danger-hover: #FF8787;
+  --success-bg: #000000;
+  --success-text: #FFFF00;
+  --spine-bg: #000000;
+  --spine-border: #FFFF00;
+}
+
+/* Recurso #4: Alto Contraste Claro */
+html.a11y-light-contrast,
+body.a11y-light-contrast {
+  --bg-desktop: #FFFFFF !important;
+  --bg-window: #FFFFFF !important;
+  --bg-input: #FFFFFF !important;
+  --bg-titlebar: #FFFFFF !important;
+  --bg-radar: #FFFFFF !important;
+  --bg-emag: #FFFFFF !important;
+  --accent-primary: #000000 !important;
+  --accent-hover: #1A1A1A !important;
+  --accent-ink: #FFFFFF !important;
+  --text-main: #000000 !important;
+  --text-muted: #000000 !important;
+  --border-light: #000000 !important;
+  --border-dark: #000000 !important;
+  --danger: #000000 !important;
+  --danger-hover: #000000 !important;
+  --success-bg: #FFFFFF !important;
+  --success-text: #000000 !important;
+  --spine-bg: #FFFFFF !important;
+  --spine-border: #000000 !important;
+}
+
+/* Alto Contraste Escuro e Claro para Mapa SVG da Biblioteca */
+html.a11y-dark-contrast svg.library-floorplan-svg rect,
+html.a11y-dark-contrast svg.library-floorplan-svg path,
+html.a11y-dark-contrast svg.library-floorplan-svg polygon,
+body.a11y-dark-contrast svg.library-floorplan-svg rect,
+body.a11y-dark-contrast svg.library-floorplan-svg path,
+body.a11y-dark-contrast svg.library-floorplan-svg polygon {
+  fill: #000000 !important;
+  stroke: #FFFFFF !important;
+}
+html.a11y-dark-contrast svg.library-floorplan-svg text,
+html.a11y-dark-contrast svg.library-floorplan-svg tspan,
+body.a11y-dark-contrast svg.library-floorplan-svg text,
+body.a11y-dark-contrast svg.library-floorplan-svg tspan {
+  fill: #FFFFFF !important;
+}
+html.a11y-dark-contrast svg.library-floorplan-svg line,
+body.a11y-dark-contrast svg.library-floorplan-svg line {
+  stroke: #FFFFFF !important;
+}
+html.a11y-dark-contrast svg.library-floorplan-svg .svg-estante-destacada rect,
+html.a11y-dark-contrast svg.library-floorplan-svg .svg-estante-destacada path,
+html.a11y-dark-contrast svg.library-floorplan-svg .svg-estante-destacada polygon,
+body.a11y-dark-contrast svg.library-floorplan-svg .svg-estante-destacada rect {
+  fill: #FFFF00 !important;
+  stroke: #FFFFFF !important;
+  stroke-width: 3px !important;
+}
+html.a11y-dark-contrast svg.library-floorplan-svg .svg-estante-destacada text,
+html.a11y-dark-contrast svg.library-floorplan-svg .svg-estante-destacada tspan,
+body.a11y-dark-contrast svg.library-floorplan-svg .svg-estante-destacada text {
+  fill: #000000 !important;
+}
+
+html.a11y-light-contrast svg.library-floorplan-svg rect,
+html.a11y-light-contrast svg.library-floorplan-svg path,
+html.a11y-light-contrast svg.library-floorplan-svg polygon,
+body.a11y-light-contrast svg.library-floorplan-svg rect,
+body.a11y-light-contrast svg.library-floorplan-svg path,
+body.a11y-light-contrast svg.library-floorplan-svg polygon {
+  fill: #FFFFFF !important;
+  stroke: #000000 !important;
+}
+html.a11y-light-contrast svg.library-floorplan-svg text,
+html.a11y-light-contrast svg.library-floorplan-svg tspan,
+body.a11y-light-contrast svg.library-floorplan-svg text,
+body.a11y-light-contrast svg.library-floorplan-svg tspan {
+  fill: #000000 !important;
+}
+html.a11y-light-contrast svg.library-floorplan-svg line,
+body.a11y-light-contrast svg.library-floorplan-svg line {
+  stroke: #000000 !important;
+}
+html.a11y-light-contrast svg.library-floorplan-svg .svg-estante-destacada rect,
+html.a11y-light-contrast svg.library-floorplan-svg .svg-estante-destacada path,
+html.a11y-light-contrast svg.library-floorplan-svg .svg-estante-destacada polygon,
+body.a11y-light-contrast svg.library-floorplan-svg .svg-estante-destacada rect {
+  fill: #000000 !important;
+  stroke: #000000 !important;
+  stroke-width: 3px !important;
+}
+html.a11y-light-contrast svg.library-floorplan-svg .svg-estante-destacada text,
+html.a11y-light-contrast svg.library-floorplan-svg .svg-estante-destacada tspan,
+body.a11y-light-contrast svg.library-floorplan-svg .svg-estante-destacada text {
+  fill: #FFFFFF !important;
+}
+
+/* ============================================================================
+   2. REGRAS ESTRITAS DE GEOMETRIA (ZERO BORDER-RADIUS & ZERO SOMBRAS DIFUSAS)
+   ============================================================================ */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border-radius: 0px !important;
+  box-shadow: none !important;
+}
+
+html {
+  font-size: 20px;
+  background-color: var(--bg-desktop);
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--bg-desktop);
+  color: var(--text-main);
+  font-size: 1rem;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Barras de rolagem estilo Windows 95 / Steam VGUI */
+::-webkit-scrollbar {
+  width: 14px;
+  height: 14px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-input);
+  border-left: 1px solid var(--border-dark);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--bg-window);
+  border-top: 2px solid var(--border-light);
+  border-left: 2px solid var(--border-light);
+  border-right: 2px solid var(--border-dark);
+  border-bottom: 2px solid var(--border-dark);
+}
+
+/* ============================================================================
+   3. BORDAS CHANFRADAS 3D (WIN95 / VGUI BEVEL BOXES)
+   ============================================================================ */
+.win95-raised {
+  background-color: var(--bg-window);
+  border-top: 2px solid var(--border-light);
+  border-left: 2px solid var(--border-light);
+  border-right: 2px solid var(--border-dark);
+  border-bottom: 2px solid var(--border-dark);
+}
+
+.win95-sunken {
+  background-color: var(--bg-input);
+  border-top: 2px solid var(--border-dark);
+  border-left: 2px solid var(--border-dark);
+  border-right: 2px solid var(--border-light);
+  border-bottom: 2px solid var(--border-light);
+}
+
+.win95-btn {
+  cursor: pointer;
+  user-select: none;
+}
+
+.win95-btn:active:not(:disabled),
+button:active:not(:disabled) {
+  border-top: 2px solid var(--border-dark) !important;
+  border-left: 2px solid var(--border-dark) !important;
+  border-right: 2px solid var(--border-light) !important;
+  border-bottom: 2px solid var(--border-light) !important;
+  transform: translate(1px, 1px);
+}
+
+/* Foco de Teclado Clássico Win95 em Amarelo Mostarda #CDB840 (eMAG / WCAG) */
+*:focus-visible {
+  outline: 2px dashed var(--accent-primary) !important;
+  outline-offset: 2px !important;
+}

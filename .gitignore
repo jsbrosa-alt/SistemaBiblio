@@ -1,18 +1,17 @@
-# Python / Back-end
+# Variáveis de ambiente e chaves de API
+.env
+.env.*
+*.env
+backend/.env
+frontend/.env
+
+# Dependências e ambientes virtuais
+node_modules/
 venv/
 .venv/
 __pycache__/
 *.pyc
 
-# React / Front-end
-node_modules/
+# Build
 dist/
 build/
-
-# Variáveis de Ambiente e Segredos (LGPD / Senhas do Banco)
-.env
-.env.local
-
-# Sistema e Editor
-.DS_Store
-.vscode/

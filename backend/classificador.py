@@ -322,7 +322,7 @@ def _carregar_tabela_tsv_se_disponivel() -> None:
             import urllib.request
             for url in urls_tentativa:
                 try:
-                    req = urllib.request.Request(url, headers={"User-Agent": "SistemaBiblio/1.0"})
+                    req = urllib.request.Request(url, headers={"User-Agent": "Arace/1.0"})
                     with urllib.request.urlopen(req, timeout=4.0) as resp:
                         conteudo = resp.read().decode("utf-8")
                         if "111" in conteudo and "\t" in conteudo:
@@ -466,9 +466,22 @@ def calcular_cdd_automatico(
         if genero_literario == "infantojuvenil":
             return "028.5"
 
-        raiz = RAIZ_LITERATURA_ORIGEM.get(origem_autor or "brasileira", "89")
+        # Suporte direto a classes profundas de Ficção Inglesa Moderna (823.9) e Século XXI (823.92)
+        if origem_autor == "inglesa_seculo_xxi" and (genero_literario or "romance_ficcao") in ("romance_ficcao", "conto_novela"):
+            return "823.92"
+        if origem_autor == "inglesa_moderna" and (genero_literario or "romance_ficcao") in ("romance_ficcao", "conto_novela"):
+            return "823.9"
+
+        origem_base = "inglesa" if origem_autor in ("inglesa_moderna", "inglesa_seculo_xxi") else (origem_autor or "brasileira")
+        raiz = RAIZ_LITERATURA_ORIGEM.get(origem_base, "89")
         sufixo = SUFIXO_GENERO_LITERARIO.get(genero_literario or "romance_ficcao", "3")
         digito_extra = re.sub(r"[^0-9]", "", subdivisao_literaria or "")
+
+        if origem_base == "inglesa" and sufixo == "3":
+            if digito_extra == "92":
+                return "823.92"
+            if digito_extra == "9":
+                return "823.9"
 
         if "." in raiz:
             cdd_base = f"{raiz}{sufixo}{digito_extra}"
@@ -541,7 +554,15 @@ def _inferir_por_cdd_oficial(cdd_oficial: str, resultado: dict) -> None:
     cdd_num = cdd.lstrip("B")
     if cdd_num.startswith("8"):
         resultado.setdefault("categoria_principal", "literatura")
-        if cdd.startswith("B869") or cdd_num.startswith("869.9"):
+        if cdd_num.startswith("823.92"):
+            resultado.setdefault("origem_autor", "inglesa")
+            resultado.setdefault("genero_literario", "romance_ficcao")
+            resultado.setdefault("subdivisao_literaria", "92")
+        elif cdd_num.startswith("823.9"):
+            resultado.setdefault("origem_autor", "inglesa")
+            resultado.setdefault("genero_literario", "romance_ficcao")
+            resultado.setdefault("subdivisao_literaria", "9")
+        elif cdd.startswith("B869") or cdd_num.startswith("869.9"):
             resultado.setdefault("origem_autor", "brasileira")
         else:
             for orig, raiz in sorted(RAIZ_LITERATURA_ORIGEM.items(), key=lambda x: len(x[1]), reverse=True):
@@ -550,7 +571,11 @@ def _inferir_por_cdd_oficial(cdd_oficial: str, resultado: dict) -> None:
                     break
 
 
-def inferir_classificacao_por_assuntos(assuntos: List[str], cdd_oficial: Optional[str] = None) -> dict:
+def inferir_classificacao_por_assuntos(
+    assuntos: List[str],
+    cdd_oficial: Optional[str] = None,
+    ano_publicacao: Optional[int] = None,
+) -> dict:
     texto_limpo = " | ".join(limpar_texto(a).lower() for a in assuntos if a)
     resultado: Dict[str, str] = {}
 
@@ -736,26 +761,904 @@ def inferir_classificacao_por_assuntos(assuntos: List[str], cdd_oficial: Optiona
             resultado["categoria_principal"] = "literatura"
             resultado["genero_literario"] = "romance_ficcao"
 
-    # 7. Inferência opcional de Período Literário (Subdivisão 1 a 9)
+    # 7. Inferência opcional de Período Literário (Subdivisão 1 a 9 e 92 para Ficção Inglesa Séc. XXI)
     if resultado.get("categoria_principal") == "literatura":
-        mapa_periodos = [
-            (["seculo xxi", "21st century", "literatura contemporanea"], "9"),
-            (["contemporane", "pos modern", "postmodern", "2000"], "8"),
-            (["seculo xx", "20th century", "modernismo", "modernism"], "7"),
-            (["realismo", "naturalismo", "simbolismo", "parnasianismo"], "6"),
-            (["seculo xix", "19th century", "romantismo", "romanticism"], "5"),
-            (["seculo xviii", "18th century", "neoclassicismo", "arcadismo", "iluminismo"], "4"),
-            (["seculo xvii", "17th century", "barroco", "seiscentismo"], "3"),
-            (["seculo xvi", "16th century", "renascimento", "quinhentismo", "classicismo"], "2"),
-            (["idade media", "medieval", "trovadorismo", "origens"], "1"),
-        ]
-        for palavras_per, digito_per in mapa_periodos:
-            if any(p in texto_limpo for p in palavras_per):
-                resultado["subdivisao_literaria"] = digito_per
-                break
+        eh_ficcao_inglesa = (
+            resultado.get("origem_autor") == "inglesa"
+            and resultado.get("genero_literario", "romance_ficcao") in ("romance_ficcao", "conto_novela")
+        )
+        if eh_ficcao_inglesa:
+            marcadores_sec_xxi = [
+                "82392", "seculo xxi", "21st century", "2000s", "2010s", "2020s",
+                "contemporary english", "ficcao inglesa contemporanea", "autores contemporaneos",
+            ]
+            marcadores_modernos = [
+                "8239", "seculo xx", "20th century", "modernismo", "modernism",
+                "modern english", "autores modernos", "ficcao inglesa moderna",
+            ]
+            marcadores_classicos = [
+                "seculo xix", "19th century", "seculo xviii", "18th century",
+                "seculo xvii", "17th century", "seculo xvi", "16th century",
+                "victorian", "vitorian", "medieval", "renascenc", "romanticism",
+            ]
+            tem_classico = any(p in texto_limpo for p in marcadores_classicos)
+            if any(p in texto_limpo for p in marcadores_sec_xxi) or (
+                ano_publicacao and ano_publicacao >= 2000 and not tem_classico and not any(p in texto_limpo for p in ["20th century", "seculo xx"])
+            ):
+                resultado["subdivisao_literaria"] = "92"
+            elif any(p in texto_limpo for p in marcadores_modernos) or (
+                ano_publicacao and 1900 <= ano_publicacao < 2000 and not tem_classico
+            ):
+                resultado["subdivisao_literaria"] = "9"
+
+        if "subdivisao_literaria" not in resultado:
+            mapa_periodos = [
+                (["seculo xxi", "21st century", "literatura contemporanea"], "9"),
+                (["contemporane", "pos modern", "postmodern", "2000"], "8"),
+                (["seculo xx", "20th century", "modernismo", "modernism"], "7"),
+                (["realismo", "naturalismo", "simbolismo", "parnasianismo"], "6"),
+                (["seculo xix", "19th century", "romantismo", "romanticism"], "5"),
+                (["seculo xviii", "18th century", "neoclassicismo", "arcadismo", "iluminismo"], "4"),
+                (["seculo xvii", "17th century", "barroco", "seiscentismo"], "3"),
+                (["seculo xvi", "16th century", "renascimento", "quinhentismo", "classicismo"], "2"),
+                (["idade media", "medieval", "trovadorismo", "origens"], "1"),
+            ]
+            for palavras_per, digito_per in mapa_periodos:
+                if any(p in texto_limpo for p in palavras_per):
+                    resultado["subdivisao_literaria"] = digito_per
+                    break
 
     # 8. Complementa com o CDD Oficial da API (caso exista)
     if cdd_oficial:
         _inferir_por_cdd_oficial(cdd_oficial, resultado)
 
     return resultado
+
+
+# ==============================================================================
+# 6. DICIONÁRIO E MAPEADOR DE TRADUÇÃO DE ASSUNTOS / TAGS (INGLÊS -> PORTUGUÊS)
+# ==============================================================================
+
+DICIONARIO_TRADUCAO_ASSUNTOS: Dict[str, str] = {
+    # Literatura e Ficção Infantojuvenil
+    "juvenile fiction": "Ficção Infantojuvenil",
+    "juvenile nonfiction": "Não-Ficção Infantojuvenil",
+    "juvenile non-fiction": "Não-Ficção Infantojuvenil",
+    "juvenile literature": "Literatura Infantojuvenil",
+    "juvenile works": "Literatura Infantojuvenil",
+    "children's literature": "Literatura Infantil",
+    "childrens literature": "Literatura Infantil",
+    "children's fiction": "Ficção Infantil",
+    "childrens fiction": "Ficção Infantil",
+    "children's stories": "Histórias Infantis",
+    "childrens stories": "Histórias Infantis",
+    "children": "Infantojuvenil",
+    "young adult fiction": "Ficção Jovem Adulto",
+    "young adult literature": "Literatura Juvenil",
+    "young adult": "Literatura Juvenil",
+    "ya fiction": "Ficção Jovem Adulto",
+    "picture books": "Livros Ilustrados",
+    "picture books for children": "Livros Ilustrados Infantis",
+    "stories in rhyme": "Histórias Rimadas",
+    "bedtime stories": "Histórias para Dormir",
+    "fairy tales": "Contos de Fadas",
+    "fairy tale": "Contos de Fadas",
+    "fables": "Fábulas",
+    "folklore": "Folclore",
+    "folk literature": "Literatura Folclórica",
+    "legends": "Lendas",
+    "mythology": "Mitologia",
+
+    # Gêneros Literários e Ficção
+    "fiction": "Ficção",
+    "general fiction": "Ficção Geral",
+    "literary": "Ficção Literária",
+    "literary fiction": "Ficção Literária",
+    "literary collections": "Coletâneas Literárias",
+    "literature": "Literatura",
+    "classics": "Clássicos da Literatura",
+    "classic literature": "Literatura Clássica",
+    "classical literature": "Literatura Clássica",
+    "world literature": "Literatura Universal",
+    "fantasy": "Fantasia",
+    "fantasy fiction": "Literatura Fantástica",
+    "epic fantasy": "Fantasia Épica",
+    "urban fantasy": "Fantasia Urbana",
+    "magic": "Magia e Fantasia",
+    "wizards": "Magia e Bruxaria",
+    "witches": "Bruxaria e Magia",
+    "dragons": "Dragões e Criaturas Míticas",
+    "science fiction": "Ficção Científica",
+    "sci-fi": "Ficção Científica",
+    "hard science fiction": "Ficção Científica",
+    "space opera": "Ficção Científica Espacial",
+    "time travel": "Viagem no Tempo",
+    "dystopia": "Distopia",
+    "dystopian": "Distopia",
+    "dystopias": "Distopia",
+    "dystopian fiction": "Distopia",
+    "utopias": "Utopia",
+    "apocalyptic": "Ficção Apocalíptica",
+    "apocalyptic fiction": "Ficção Apocalíptica",
+    "post-apocalyptic": "Ficção Pós-Apocalíptica",
+    "post-apocalyptic fiction": "Ficção Pós-Apocalíptica",
+    "post apocalyptic fiction": "Ficção Pós-Apocalíptica",
+    "severe poverty": "Pobreza Extrema",
+    "poverty": "Pobreza",
+    "starvation": "Fome",
+    "hunger": "Fome",
+    "oppression": "Opressão",
+    "effects of war": "Efeitos da Guerra",
+    "war": "Guerra",
+    "self-sacrifice": "Autossacrifício",
+    "self sacrifice": "Autossacrifício",
+    "survival": "Sobrevivência",
+    "competition": "Competição",
+    "contests": "Competição",
+    "rebellion": "Rebelião / Revolução",
+    "revolutions": "Rebelião / Revolução",
+    "revolution": "Rebelião / Revolução",
+    "totalitarianism": "Totalitarismo",
+    "interpersonal relations": "Relações Interpessoais",
+    "love": "Amor",
+    "death": "Morte",
+    "horror": "Terror",
+    "horror fiction": "Ficção de Terror",
+    "horror tales": "Contos de Terror",
+    "ghost stories": "Histórias de Fantasmas",
+    "occult fiction": "Ficção Sobrenatural",
+    "supernatural": "Sobrenatural",
+    "thriller": "Suspense",
+    "thrillers": "Suspense",
+    "suspense": "Suspense",
+    "suspense fiction": "Ficção de Suspense",
+    "psychological thriller": "Suspense Psicológico",
+    "mystery": "Mistério",
+    "mystery fiction": "Ficção de Mistério",
+    "mystery and detective stories": "Ficção Policial e Mistério",
+    "detective and mystery stories": "Ficção Policial e Mistério",
+    "crime": "Ficção Policial",
+    "crime fiction": "Ficção Policial",
+    "detectives": "Investigação Policial",
+    "private investigators": "Investigação Policial",
+    "murder": "Suspense Policial",
+    "action & adventure": "Ação e Aventura",
+    "action and adventure": "Ação e Aventura",
+    "adventure": "Aventura",
+    "adventure stories": "Histórias de Aventura",
+    "adventure and adventurers": "Aventura",
+    "sea stories": "Aventuras Marítimas",
+    "western stories": "Faroeste",
+    "romance": "Romance",
+    "love stories": "Romance",
+    "romantic fiction": "Ficção Romântica",
+    "historical": "Ficção Histórica",
+    "historical fiction": "Ficção Histórica",
+    "psychological fiction": "Ficção Psicológica",
+    "domestic fiction": "Drama Familiar",
+    "political fiction": "Ficção Política",
+    "satire": "Sátira",
+    "humor": "Humor",
+    "humorous": "Humor",
+    "humorous stories": "Ficção de Humor",
+    "short stories": "Contos",
+    "novellas": "Novelas",
+    "poetry": "Poesia",
+    "poems": "Poemas",
+    "epic poetry": "Poesia Épica",
+    "lyric poetry": "Poesia Lírica",
+    "drama": "Teatro e Drama",
+    "plays": "Peças Teatrais",
+    "theater": "Teatro",
+    "theatre": "Teatro",
+    "tragedy": "Tragédia",
+    "comedy": "Comédia",
+    "essays": "Ensaios",
+    "letters": "Cartas e Epistolografia",
+    "diaries": "Diários",
+    "speeches": "Discursos e Oratória",
+    "anthologies": "Antologias",
+    "literary criticism": "Crítica Literária",
+    "criticism and interpretation": "Crítica e Interpretação Literária",
+    "history and criticism": "História e Crítica Literária",
+    "miscellany": "Miscelânea Literária",
+
+    # Literaturas por Nacionalidade / Idioma
+    "english literature": "Literatura Inglesa",
+    "english fiction": "Ficção Inglesa",
+    "english poetry": "Poesia Inglesa",
+    "english drama": "Teatro Inglês",
+    "british literature": "Literatura Britânica",
+    "british and irish fiction": "Ficção Britânica e Irlandesa",
+    "irish literature": "Literatura Irlandesa",
+    "scottish literature": "Literatura Escocesa",
+    "american literature": "Literatura Norte-Americana",
+    "american fiction": "Ficção Norte-Americana",
+    "american poetry": "Poesia Norte-Americana",
+    "american drama": "Teatro Norte-Americano",
+    "canadian literature": "Literatura Canadense",
+    "canadian fiction": "Ficção Canadense",
+    "brazilian literature": "Literatura Brasileira",
+    "brazilian fiction": "Ficção Brasileira",
+    "brazilian poetry": "Poesia Brasileira",
+    "portuguese literature": "Literatura Portuguesa",
+    "portuguese fiction": "Ficção Portuguesa",
+    "portuguese poetry": "Poesia Portuguesa",
+    "french literature": "Literatura Francesa",
+    "french fiction": "Ficção Francesa",
+    "french poetry": "Poesia Francesa",
+    "german literature": "Literatura Alemã",
+    "german fiction": "Ficção Alemã",
+    "italian literature": "Literatura Italiana",
+    "italian fiction": "Ficção Italiana",
+    "spanish literature": "Literatura Espanhola",
+    "spanish fiction": "Ficção Espanhola",
+    "latin american literature": "Literatura Latino-Americana",
+    "latin american fiction": "Ficção Latino-Americana",
+    "russian literature": "Literatura Russa",
+    "russian fiction": "Ficção Russa",
+    "greek literature": "Literatura Grega Clássica",
+    "latin literature": "Literatura Latina Clássica",
+    "japanese literature": "Literatura Japonesa",
+    "japanese fiction": "Ficção Japonesa",
+    "chinese literature": "Literatura Chinesa",
+    "arabic literature": "Literatura Árabe",
+    "african literature": "Literatura Africana",
+
+    # Quadrinhos e Artes Gráficas
+    "comics & graphic novels": "Histórias em Quadrinhos",
+    "comics and graphic novels": "Histórias em Quadrinhos",
+    "comics": "Histórias em Quadrinhos",
+    "comic books, strips, etc.": "Histórias em Quadrinhos",
+    "comic books, strips, etc": "Histórias em Quadrinhos",
+    "graphic novels": "Romances Gráficos (HQ)",
+    "graphic novel": "Romance Gráfico (HQ)",
+    "manga": "Mangá",
+    "superheroes": "Super-Heróis",
+    "cartoons and comics": "Cartuns e Quadrinhos",
+
+    # Computação, Ciências Exatas e Tecnologia
+    "computers": "Computação",
+    "computer science": "Ciência da Computação",
+    "computing": "Computação",
+    "information technology": "Tecnologia da Informação",
+    "computer programming": "Programação de Computadores",
+    "programming": "Programação",
+    "programming languages": "Linguagens de Programação",
+    "software engineering": "Engenharia de Software",
+    "software development": "Desenvolvimento de Software",
+    "algorithms": "Algoritmos",
+    "data structures": "Estruturas de Dados",
+    "databases": "Banco de Dados",
+    "artificial intelligence": "Inteligência Artificial",
+    "machine learning": "Aprendizado de Máquina",
+    "data science": "Ciência de Dados",
+    "computer networks": "Redes de Computadores",
+    "operating systems": "Sistemas Operacionais",
+    "cybersecurity": "Segurança da Informação",
+    "web development": "Desenvolvimento Web",
+    "science": "Ciências Naturais",
+    "natural history": "História Natural",
+    "mathematics": "Matemática",
+    "algebra": "Álgebra",
+    "calculus": "Cálculo",
+    "geometry": "Geometria",
+    "statistics": "Estatística",
+    "probability": "Probabilidade",
+    "astronomy": "Astronomia",
+    "astrophysics": "Astrofísica",
+    "cosmology": "Cosmologia",
+    "physics": "Física",
+    "quantum physics": "Física Quântica",
+    "chemistry": "Química",
+    "biology": "Biologia",
+    "genetics": "Genética",
+    "evolution": "Evolução",
+    "ecology": "Ecologia",
+    "nature": "Natureza e Meio Ambiente",
+    "environment": "Meio Ambiente",
+    "environmental science": "Ciências Ambientais",
+    "botany": "Botânica",
+    "plants": "Botânica e Plantas",
+    "zoology": "Zoologia",
+    "animals": "Animais e Fauna",
+    "technology & engineering": "Engenharia e Tecnologia",
+    "technology and engineering": "Engenharia e Tecnologia",
+    "technology": "Tecnologia",
+    "engineering": "Engenharia",
+    "electronics": "Eletrônica",
+    "robotics": "Robótica",
+    "agriculture": "Agricultura e Agronomia",
+
+    # Saúde, Culinária e Cotidiano
+    "medical": "Medicina e Saúde",
+    "medicine": "Medicina",
+    "health & fitness": "Saúde e Bem-Estar",
+    "health and fitness": "Saúde e Bem-Estar",
+    "health": "Saúde",
+    "public health": "Saúde Pública",
+    "nursing": "Enfermagem",
+    "nutrition": "Nutrição",
+    "anatomy": "Anatomia",
+    "psychiatry": "Psiquiatria",
+    "cooking": "Culinária e Gastronomia",
+    "cookery": "Culinária e Gastronomia",
+    "food": "Alimentação e Gastronomia",
+    "gastronomy": "Gastronomia",
+    "recipes": "Receitas Culinárias",
+    "gardening": "Jardinagem",
+    "crafts & hobbies": "Artesanato e Passatempos",
+    "family & relationships": "Família e Relacionamentos",
+    "family": "Família",
+    "family life": "Vida Familiar",
+    "friendship": "Amizade",
+    "schools": "Ambiente Escolar",
+
+    # Ciências Humanas, Filosofia, Psicologia, Religião e Sociais
+    "philosophy": "Filosofia",
+    "ethics": "Ética e Filosofia Moral",
+    "metaphysics": "Metafísica",
+    "logic": "Lógica",
+    "epistemology": "Epistemologia",
+    "aesthetics": "Estética",
+    "psychology": "Psicologia",
+    "psychoanalysis": "Psicanálise",
+    "cognitive psychology": "Psicologia Cognitiva",
+    "mental health": "Saúde Mental",
+    "self-help": "Autoajuda e Desenvolvimento Pessoal",
+    "self help": "Autoajuda e Desenvolvimento Pessoal",
+    "personal growth": "Desenvolvimento Pessoal",
+    "body, mind & spirit": "Mente, Corpo e Espiritualidade",
+    "religion": "Religião",
+    "spirituality": "Espiritualidade",
+    "theology": "Teologia",
+    "christianity": "Cristianismo",
+    "bible": "Estudos Bíblicos",
+    "catholicism": "Catolicismo",
+    "spiritualism": "Espiritismo",
+    "buddhism": "Budismo",
+    "judaism": "Judaísmo",
+    "islam": "Islamismo",
+    "social science": "Ciências Sociais",
+    "social sciences": "Ciências Sociais",
+    "sociology": "Sociologia",
+    "anthropology": "Antropologia",
+    "social life and customs": "Vida Social e Costumes",
+    "customs and traditions": "Costumes e Tradições",
+    "feminism": "Feminismo e Estudos de Gênero",
+    "gender studies": "Estudos de Gênero",
+    "human rights": "Direitos Humanos",
+    "political science": "Ciência Política",
+    "politics and government": "Política e Governo",
+    "politics": "Política",
+    "international relations": "Relações Internacionais",
+    "geopolitics": "Geopolítica",
+    "democracy": "Democracia",
+    "economics": "Economia",
+    "finance": "Finanças",
+    "personal finance": "Finanças Pessoais",
+    "business & economics": "Administração e Economia",
+    "business and economics": "Administração e Economia",
+    "business": "Negócios e Administração",
+    "management": "Gestão e Liderança",
+    "leadership": "Liderança",
+    "entrepreneurship": "Empreendedorismo",
+    "marketing": "Marketing",
+    "accounting": "Contabilidade",
+    "public administration": "Administração Pública",
+    "law": "Direito",
+    "jurisprudence": "Jurisprudência e Direito",
+    "constitutional law": "Direito Constitucional",
+    "education": "Educação",
+    "teaching": "Ensino e Didática",
+    "pedagogy": "Pedagogia",
+    "study aids": "Material de Estudo",
+
+    # História, Geografia e Biografia
+    "history": "História",
+    "world history": "História Geral",
+    "civilization": "História da Civilização",
+    "ancient history": "História Antiga",
+    "civilization, ancient": "Civilizações Antigas",
+    "medieval history": "História Medieval",
+    "middle ages": "Idade Média",
+    "modern history": "História Moderna",
+    "european history": "História da Europa",
+    "world war, 1914-1918": "Primeira Guerra Mundial",
+    "world war, 1939-1945": "Segunda Guerra Mundial",
+    "brazil": "Brasil",
+    "brazil history": "História do Brasil",
+    "latin america": "América Latina",
+    "archaeology": "Arqueologia",
+    "biography & autobiography": "Biografia e Autobiografia",
+    "biography and autobiography": "Biografia e Autobiografia",
+    "biography": "Biografia",
+    "autobiography": "Autobiografia",
+    "memoirs": "Memórias",
+    "historical biography": "Biografia Histórica",
+    "travel": "Viagens e Turismo",
+    "geography": "Geografia",
+    "atlases": "Atlas e Cartografia",
+
+    # Linguística, Artes, Música, Cinema e Esportes
+    "language arts & disciplines": "Linguística e Letras",
+    "language arts and disciplines": "Linguística e Letras",
+    "linguistics": "Linguística",
+    "language and languages": "Línguas e Linguagem",
+    "foreign language study": "Estudo de Línguas Estrangeiras",
+    "portuguese language": "Língua Portuguesa",
+    "english language": "Língua Inglesa",
+    "spanish language": "Língua Espanhola",
+    "grammar": "Gramática",
+    "art": "Artes",
+    "arts": "Artes",
+    "fine arts": "Belas Artes",
+    "art history": "História da Arte",
+    "painting": "Pintura",
+    "sculpture": "Escultura",
+    "drawing": "Desenho",
+    "design": "Design",
+    "graphic arts": "Artes Gráficas",
+    "architecture": "Arquitetura e Urbanismo",
+    "music": "Música",
+    "performing arts": "Artes Cênicas",
+    "motion pictures": "Cinema",
+    "film": "Cinema",
+    "movies": "Cinema",
+    "photography": "Fotografia",
+    "sports & recreation": "Esportes e Recreação",
+    "sports and recreation": "Esportes e Recreação",
+    "sports": "Esportes",
+    "soccer": "Futebol",
+    "football": "Futebol",
+    "chess": "Xadrez",
+    "games": "Jogos e Passatempos",
+    " games & activities": "Jogos e Atividades",
+    "games & activities": "Jogos e Atividades",
+    "reference": "Obras de Referência",
+    "encyclopedias": "Enciclopédias",
+    "dictionaries": "Dicionários",
+    "journalism": "Jornalismo",
+    "mass media": "Comunicação e Mídia",
+    # Fantasia, Vida Escolar, Criaturas e Temas Humanos (OpenLibrary / Google Books)
+    "ghosts": "Fantasmas",
+    "ghost": "Fantasma",
+    "magic": "Magia",
+    "magic and supernatural": "Magia e Sobrenatural",
+    "supernatural": "Sobrenatural",
+    "paranormal": "Paranormal",
+    "wizards": "Bruxos",
+    "wizard": "Bruxo",
+    "witches": "Bruxas",
+    "witch": "Bruxa",
+    "witchcraft": "Bruxaria",
+    "sorcerers": "Feiticeiros",
+    "magicians": "Magos",
+    "spells": "Feitiços",
+    "alchemy": "Alquimia",
+    "schools": "Escolas",
+    "school": "Escola",
+    "school life": "Vida Escolar",
+    "school stories": "Histórias Escolares",
+    "boarding schools": "Internatos",
+    "boarding school": "Internato",
+    "students": "Estudantes",
+    "teachers": "Professores",
+    "orphans": "Órfãos",
+    "orphan": "Órfão",
+    "friendship": "Amizade",
+    "family": "Família",
+    "family life": "Vida Familiar",
+    "coming of age": "Amadurecimento",
+    "growing up": "Amadurecimento",
+    "adolescence": "Adolescência",
+    "youth": "Juventude",
+    "courage": "Coragem",
+    "bravery": "Bravura",
+    "cleverness": "Astúcia e Inteligência",
+    "intelligence": "Inteligência",
+    "challenges and overcoming obstacles": "Desafios e Superação",
+    "overcoming obstacles": "Superação de Obstáculos",
+    "good and evil": "Bem e Mal",
+    "vampires": "Vampiros",
+    "vampire": "Vampiro",
+    "werewolves": "Lobisomens",
+    "zombies": "Zumbis",
+    "monsters": "Monstros",
+    "monster": "Monstro",
+    "dragons": "Dragões",
+    "dragon": "Dragão",
+    "elves": "Elfos",
+    "fairies": "Fadas",
+    "demons": "Demônios",
+    "angels": "Anjos",
+    "mythical creatures": "Criaturas Míticas",
+    "time travel": "Viagem no Tempo",
+    "drama": "Teatro/Drama",
+    "children's stories": "Histórias Infantis",
+    "childrens stories": "Histórias Infantis",
+}
+
+NACIONALIDADES_INGLES_PT: Dict[str, Tuple[str, str]] = {
+    "english": ("Inglesa", "Inglês"),
+    "british": ("Britânica", "Britânico"),
+    "irish": ("Irlandesa", "Irlandês"),
+    "scottish": ("Escocesa", "Escocês"),
+    "australian": ("Australiana", "Australiano"),
+    "american": ("Norte-Americana", "Norte-Americano"),
+    "canadian": ("Canadense", "Canadense"),
+    "brazilian": ("Brasileira", "Brasileiro"),
+    "portuguese": ("Portuguesa", "Português"),
+    "french": ("Francesa", "Francês"),
+    "german": ("Alemã", "Alemão"),
+    "italian": ("Italiana", "Italiano"),
+    "spanish": ("Espanhola", "Espanhol"),
+    "latin american": ("Latino-Americana", "Latino-Americano"),
+    "mexican": ("Mexicana", "Mexicano"),
+    "argentine": ("Argentina", "Argentino"),
+    "chilean": ("Chilena", "Chileno"),
+    "colombian": ("Colombiana", "Colombiano"),
+    "russian": ("Russa", "Russo"),
+    "polish": ("Polonesa", "Polonês"),
+    "czech": ("Tcheca", "Tcheco"),
+    "greek": ("Grega", "Grego"),
+    "latin": ("Latina", "Latino"),
+    "japanese": ("Japonesa", "Japonês"),
+    "chinese": ("Chinesa", "Chinês"),
+    "indian": ("Indiana", "Indiano"),
+    "arabic": ("Árabe", "Árabe"),
+    "hebrew": ("Hebraica", "Hebraico"),
+    "jewish": ("Judaica", "Judaico"),
+    "african": ("Africana", "Africano"),
+    "scandinavian": ("Escandinava", "Escandinavo"),
+    "swedish": ("Sueca", "Sueco"),
+    "norwegian": ("Norueguesa", "Norueguês"),
+    "danish": ("Dinamarquesa", "Dinamarquês"),
+}
+
+TERMOS_DESCARTAVEIS_API = {
+    "general",
+    "accessible book",
+    "protected daisy",
+    "in library",
+    "lending library",
+    "overdrive",
+    "large type books",
+    "open syllabus project",
+    "internet archive",
+    "popular works",
+    "translations into portuguese",
+    "translations into english",
+    "textbooks",
+    "specimens",
+}
+
+
+_PREFIXOS_HIFEN_GRAMATICAL_PT = {
+    "não", "nao", "pós", "pos", "pré", "pre", "auto", "anti", "pró", "pro",
+    "semi", "super", "ultra", "infra", "inter", "intra", "extra", "multi",
+    "neo", "pan", "sub", "vice", "ex", "recém", "recem", "além", "alem",
+    "aquém", "aquem", "bem", "mal", "sem", "norte", "sul", "leste", "oeste",
+    "afro", "anglo", "euro", "franco", "greco", "hispano", "indo", "ítalo",
+    "italo", "judaico", "latino", "luso", "sino", "sócio", "socio", "psico",
+    "físico", "fisico", "químico", "quimico", "político", "politico",
+    "econômico", "economico", "histórico", "historico", "técnico", "tecnico",
+    "científico", "cientifico", "médico", "medico", "cirúrgico", "cirurgico",
+    "obra", "obras", "guarda", "arco", "beija", "couve", "porta", "bate",
+    "mão", "dia", "passo", "segunda", "terça", "quarta", "quinta", "sexta",
+    "sci", "e",
+}
+
+
+def normalizar_hifens_tag(texto_bruto: str) -> str:
+    """
+    Troca hífens entre palavras por espaço quando apropriado (ex: 'Jogos-Vorazes' -> 'Jogos Vorazes'),
+    convertendo 'infanto-juvenil' para 'Infantojuvenil' e mantendo hífens gramaticais.
+    """
+    if not texto_bruto:
+        return ""
+    texto = str(texto_bruto).replace("_", " ")
+    texto = re.sub(r"\binfanto-juvenil\b", "Infantojuvenil", texto, flags=re.IGNORECASE)
+    texto = re.sub(r"\binfanto-juvenis\b", "Infantojuvenis", texto, flags=re.IGNORECASE)
+
+    def _substituir_par(match: re.Match) -> str:
+        p1, p2 = match.group(1), match.group(2)
+        composto_lower = f"{p1}-{p2}".lower()
+        if composto_lower in DICIONARIO_TRADUCAO_ASSUNTOS:
+            return match.group(0)
+        if p1.lower() in _PREFIXOS_HIFEN_GRAMATICAL_PT:
+            return f"{p1}-{p2}"
+        return f"{p1} {p2}"
+
+    texto = re.sub(r"([A-Za-zÀ-ÖØ-öø-ÿ0-9]+)-([A-Za-zÀ-ÖØ-öø-ÿ0-9]+)", _substituir_par, texto)
+    return re.sub(r"\s+", " ", texto).strip()
+
+
+def _resolver_assunto_dicionario(termo_bruto: str) -> Tuple[Optional[str], bool]:
+    """
+    Retorna (texto_traduzido, encontrado_no_dicionario).
+    """
+    if not termo_bruto:
+        return None, True
+
+    limpo_orig = re.sub(r"\s+", " ", str(termo_bruto).replace("_", " ")).strip().strip(".,;:/-")
+    if not limpo_orig or len(limpo_orig) < 2:
+        return None, True
+
+    chave_orig = limpo_orig.lower()
+    limpo = normalizar_hifens_tag(limpo_orig)
+    chave = limpo.lower()
+
+    if chave_orig in TERMOS_DESCARTAVEIS_API or chave in TERMOS_DESCARTAVEIS_API:
+        return None, True
+    if any(
+        prefixo in chave_orig or prefixo in chave
+        for prefixo in (
+            "nyt:",
+            "new york times",
+            "collectionid:",
+            "reading level",
+            "lexile",
+            "dewey decimal",
+            "award",
+            "bestseller",
+        )
+    ):
+        return None, True
+
+    for padrao_pref, rotulo_pt in (
+        (r"^series\s*:\s*", "Série: "),
+        (r"^serie\s*:\s*", "Série: "),
+        (r"^série\s*:\s*", "Série: "),
+        (r"^subject\s*:\s*", "Assunto: "),
+        (r"^place\s*:\s*", "Local: "),
+        (r"^time\s*:\s*", "Período: "),
+        (r"^person\s*:\s*", "Personagem: "),
+        (r"^character\s*:\s*", "Personagem: "),
+    ):
+        if re.match(padrao_pref, limpo_orig, flags=re.IGNORECASE):
+            resto = normalizar_hifens_tag(re.sub(padrao_pref, "", limpo_orig, flags=re.IGNORECASE).strip())
+            if not resto:
+                return None, True
+            trad_resto = DICIONARIO_TRADUCAO_ASSUNTOS.get(resto.lower())
+            if trad_resto:
+                return f"{rotulo_pt}{trad_resto}", True
+            conectivos = {"de", "da", "do", "das", "dos", "e", "em", "na", "no", "a", "o"}
+            palavras = [
+                p.lower() if idx > 0 and p.lower() in conectivos else (p[:1].upper() + p[1:])
+                for idx, p in enumerate(resto.split())
+            ]
+            return f"{rotulo_pt}{' '.join(palavras)}", True
+
+    if chave_orig in DICIONARIO_TRADUCAO_ASSUNTOS:
+        return DICIONARIO_TRADUCAO_ASSUNTOS[chave_orig], True
+    if chave in DICIONARIO_TRADUCAO_ASSUNTOS:
+        return DICIONARIO_TRADUCAO_ASSUNTOS[chave], True
+
+    match_lit = re.match(
+        r"^([a-z\s]+?)\s+(literature|fiction|poetry|drama|short stories|wit and humor|essays)$",
+        chave,
+    )
+    if match_lit:
+        nac_en = match_lit.group(1).strip()
+        tipo_en = match_lit.group(2).strip()
+        if nac_en in NACIONALIDADES_INGLES_PT:
+            fem, masc = NACIONALIDADES_INGLES_PT[nac_en]
+            if tipo_en == "literature":
+                return f"Literatura {fem}", True
+            if tipo_en == "fiction":
+                return f"Ficção {fem}", True
+            if tipo_en == "poetry":
+                return f"Poesia {fem}", True
+            if tipo_en == "drama":
+                return f"Teatro {masc}", True
+            if tipo_en == "short stories":
+                return f"Contos (Literatura {fem})", True
+            if tipo_en == "wit and humor":
+                return f"Humor (Literatura {fem})", True
+            if tipo_en == "essays":
+                return f"Ensaios (Literatura {fem})", True
+
+    mapa_seculos = {
+        "21st century": "Século XXI",
+        "20th century": "Século XX",
+        "19th century": "Século XIX",
+        "18th century": "Século XVIII",
+        "17th century": "Século XVII",
+        "16th century": "Século XVI",
+        "15th century": "Século XV",
+    }
+    if chave in mapa_seculos:
+        return mapa_seculos[chave], True
+
+    substituicoes_parciais = [
+        ("juvenile fiction", "Ficção Infantojuvenil"),
+        ("juvenile literature", "Literatura Infantojuvenil"),
+        ("juvenile works", "Literatura Infantojuvenil"),
+        ("young adult fiction", "Ficção Jovem Adulto"),
+        ("young adult", "Literatura Juvenil"),
+        ("science fiction", "Ficção Científica"),
+        ("historical fiction", "Ficção Histórica"),
+        ("fantasy fiction", "Literatura Fantástica"),
+        ("apocalyptic fiction", "Ficção Apocalíptica"),
+        ("post-apocalyptic fiction", "Ficção Pós-Apocalíptica"),
+        ("detective and mystery", "Ficção Policial e Mistério"),
+        ("mystery and detective", "Ficção Policial e Mistério"),
+        ("short stories", "Contos"),
+        ("graphic novels", "Romances Gráficos (HQ)"),
+        ("comic books", "Histórias em Quadrinhos"),
+        ("computer programming", "Programação de Computadores"),
+        ("computer science", "Ciência da Computação"),
+        ("artificial intelligence", "Inteligência Artificial"),
+        ("history and criticism", "História e Crítica Literária"),
+        ("social life and customs", "Vida Social e Costumes"),
+        ("politics and government", "Política e Governo"),
+    ]
+    for padrao_en, traducao_pt in substituicoes_parciais:
+        if padrao_en in chave_orig or padrao_en in chave:
+            return traducao_pt, True
+
+    formatado = limpo[0].upper() + limpo[1:] if limpo[0].islower() else limpo
+    return formatado, False
+
+
+def traduzir_assunto_individual(termo_bruto: str) -> Optional[str]:
+    """
+    Traduz um termo de assunto ou categoria de API externa (em inglês) para Português.
+    Retorna None caso o termo seja um marcador técnico/ruído descartável da API.
+    """
+    trad, _ = _resolver_assunto_dicionario(termo_bruto)
+    return trad
+
+
+def traduzir_assuntos_para_portugues(lista_assuntos: List[str], limite: int = 10) -> List[str]:
+    """
+    Recebe uma lista de assuntos/categorias brutas das APIs (ou formulário),
+    desmembra cadeias hierárquicas (separadas por '/', '--', '—', ';'),
+    traduz termos em inglês para Português e remove duplicatas.
+    """
+    if not lista_assuntos:
+        return []
+
+    traduzidos: List[str] = []
+    vistos_lower = set()
+
+    for item_bruto in lista_assuntos:
+        if not item_bruto:
+            continue
+        texto = str(item_bruto).strip()
+        if not texto:
+            continue
+
+        direto = (
+            DICIONARIO_TRADUCAO_ASSUNTOS.get(texto.lower())
+            or DICIONARIO_TRADUCAO_ASSUNTOS.get(normalizar_hifens_tag(texto).lower())
+        )
+        if direto:
+            if direto.lower() not in vistos_lower:
+                vistos_lower.add(direto.lower())
+                traduzidos.append(direto)
+            continue
+
+        partes = re.split(r"\s*(?:--|—|/|\||;|,)\s*", texto.replace("_", " "))
+        for parte in partes:
+            trad = traduzir_assunto_individual(parte)
+            if trad and trad.lower() not in vistos_lower:
+                vistos_lower.add(trad.lower())
+                traduzidos.append(trad)
+                if len(traduzidos) >= limite:
+                    return traduzidos
+
+    return traduzidos[:limite]
+
+
+_CACHE_GOOGLE_TRANSLATE_PT: Dict[str, str] = {}
+
+
+def _parece_ja_em_portugues(texto: str) -> bool:
+    if not texto:
+        return True
+    if re.search(r"[áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]", texto):
+        return True
+    palavras_pt = {
+        "literatura", "romance", "romances", "poesia", "poemas", "contos",
+        "conto", "teatro", "drama", "direito", "economia", "filosofia",
+        "psicologia", "sociologia", "infantil", "infantojuvenil", "juvenil",
+        "jogos", "vorazes", "aventura", "suspense", "terror", "fantasia",
+        "biografia", "ensaios", "artes", "cinema", "esportes", "engenharia",
+        "medicina", "fome", "pobreza", "guerra", "morte", "amor", "amizade",
+        "distopia", "utopia", "totalitarismo", "de", "da", "do", "das", "dos", "e", "em",
+    }
+    partes = [p.lower() for p in texto.split() if p]
+    return bool(partes) and all(p in palavras_pt for p in partes)
+
+
+async def traduzir_assuntos_para_portugues_async(
+    lista_assuntos: List[str],
+    client: Any = None,
+    limite: int = 10,
+) -> List[str]:
+    """
+    Camada 1 (Dicionário Expandido + Limpeza de Hífens) +
+    Camada 2 (Fallback assíncrono via Google Translate gratuito para tags em inglês fora do dicionário),
+    com remoção de duplicatas case-insensitive.
+    """
+    if not lista_assuntos:
+        return []
+
+    candidatos: List[Tuple[str, bool]] = []
+    for item_bruto in lista_assuntos:
+        if not item_bruto:
+            continue
+        texto = str(item_bruto).strip()
+        if not texto:
+            continue
+
+        direto = (
+            DICIONARIO_TRADUCAO_ASSUNTOS.get(texto.lower())
+            or DICIONARIO_TRADUCAO_ASSUNTOS.get(normalizar_hifens_tag(texto).lower())
+        )
+        if direto:
+            candidatos.append((direto, True))
+            continue
+
+        partes = re.split(r"\s*(?:--|—|/|\||;|,)\s*", texto.replace("_", " "))
+        for parte in partes:
+            trad, do_dicionario = _resolver_assunto_dicionario(parte)
+            if trad:
+                candidatos.append((trad, do_dicionario))
+
+    async def _traduzir_item(texto_cand: str, do_dicionario: bool) -> str:
+        if do_dicionario or _parece_ja_em_portugues(texto_cand):
+            return texto_cand
+        chave_cache = texto_cand.lower()
+        if chave_cache in _CACHE_GOOGLE_TRANSLATE_PT:
+            return _CACHE_GOOGLE_TRANSLATE_PT[chave_cache]
+        if client is not None:
+            try:
+                from urllib.parse import quote
+                url_gt = (
+                    "https://translate.googleapis.com/translate_a/single"
+                    f"?client=gtx&sl=en&tl=pt&dt=t&q={quote(texto_cand)}"
+                )
+                resp = await client.get(url_gt, timeout=3.5)
+                if resp.status_code == 200:
+                    dados = resp.json()
+                    if isinstance(dados, list) and dados and isinstance(dados[0], list):
+                        trad_api = "".join(
+                            str(bloco[0]) for bloco in dados[0] if isinstance(bloco, list) and bloco and bloco[0]
+                        ).strip()
+                        if trad_api:
+                            trad_limpa = normalizar_hifens_tag(trad_api)
+                            if trad_limpa and trad_limpa[0].islower():
+                                trad_limpa = trad_limpa[0].upper() + trad_limpa[1:]
+                            _CACHE_GOOGLE_TRANSLATE_PT[chave_cache] = trad_limpa
+                            return trad_limpa
+            except Exception:
+                pass
+        _CACHE_GOOGLE_TRANSLATE_PT[chave_cache] = texto_cand
+        return texto_cand
+
+    traduzidos_brutos: List[str] = []
+    for texto_cand, do_dic in candidatos:
+        if len(traduzidos_brutos) >= limite * 2:
+            break
+        res_item = await _traduzir_item(texto_cand, do_dic)
+        if res_item:
+            traduzidos_brutos.append(res_item)
+
+    resultado: List[str] = []
+    vistos_lower = set()
+    for t in traduzidos_brutos:
+        limpa = t.strip()
+        if not limpa:
+            continue
+        k = limpa.lower()
+        if k not in vistos_lower:
+            vistos_lower.add(k)
+            resultado.append(limpa)
+            if len(resultado) >= limite:
+                break
+
+    return resultado
+

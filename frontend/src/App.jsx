@@ -1,671 +1,427 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import "./App.css";
+import {
+  API_URL,
+  obterTokenAdmin,
+  obterUsuarioAdmin,
+  limparSessaoAdmin,
+  fetchAutenticado,
+} from "./api";
+import LayoutGlobal from "./components/LayoutGlobal";
+import LandingPage from "./pages/LandingPage";
+import PaginaBusca from "./pages/PaginaBusca";
+import PaginaLivro from "./pages/PaginaLivro";
+import PaginaLogin from "./pages/PaginaLogin";
+import PaginaAdmin from "./pages/PaginaAdmin";
+import PaginaAdminMapa from "./pages/PaginaAdminMapa";
 
-const API_URL = "http://localhost:8000/api";
+const PARAMETROS_ROTA = [
+  "q",
+  "tipo_acervo",
+  "ano_min",
+  "ano_max",
+  "idioma",
+  "autor",
+  "assunto",
+  "ordenacao",
+  "pagina",
+];
 
-const INITIAL_FORM = {
-  tipo_acervo: "livro",
-  isbn_issn: "",
-  titulo: "",
-  subtitulo: "",
-  autor_sobrenome: "",
-  autor_nome: "",
-  categoria_principal: "literatura",
-  genero_literario: "romance_ficcao",
-  origem_autor: "brasileira",
-  publico_alvo: "adulto",
-  editora: "",
-  ano_publicacao: "",
-  edicao: "1ª Ed.",
-  paginas: "",
-  idioma: "Português",
-  capa_url: "",
-  colecao: "Acervo Geral",
-  quantidade_exemplares: 1,
-  cdd_manual: "",
-  cutter_manual: "",
-  subdivisao_literaria: ""
+const CHAVE_STORAGE_A11Y = "arace_a11y_config";
+
+const CONFIG_ACESSIBILIDADE_PADRAO = {
+  ladoDrawer: "right",
+  fontScale: 100,
+  navegacaoTeclado: false,
+  leitorTexto: false,
+  altoContrasteEscuro: false,
+  altoContrasteClaro: false,
+  modoContraste: false,
+  monocromatico: false,
+  lupaZoom: false,
+  fonteLegivel: false,
+  descricoesImagem: false,
+  destacarLinks: false,
+  destacarCabecalhos: false,
+  destacarElementos: false,
+  ampliarBotoes: false,
+  modoLeitura: false,
+  nivelAmpliadorTexto: 0, // 0 = normal, 1 = +15%, 2 = +30%, 3 = +45%
+  silenciarMidia: false,
+  tecladoVirtual: false,
+  corPersonalizadaFundo: "",
+  corPersonalizadaCabecalhos: "",
+  corPersonalizadaConteudo: "",
+  corFundoSlider: null,
+  corCabecalhosSlider: null,
+  corConteudoSlider: null,
 };
 
+function carregarConfigAcessibilidade() {
+  try {
+    const bruto = localStorage.getItem(CHAVE_STORAGE_A11Y);
+    if (!bruto) {
+      const escalaLegada = Number(localStorage.getItem("sigb_font_scale"));
+      const contrasteLegado = localStorage.getItem("sigb_high_contrast") === "1";
+      return {
+        ...CONFIG_ACESSIBILIDADE_PADRAO,
+        fontScale:
+          escalaLegada >= 85 && escalaLegada <= 145 ? escalaLegada : 100,
+        altoContrasteEscuro: contrasteLegado,
+      };
+    }
+    const parsed = JSON.parse(bruto);
+    return {
+      ...CONFIG_ACESSIBILIDADE_PADRAO,
+      ...(parsed && typeof parsed === "object" ? parsed : {}),
+    };
+  } catch {
+    return { ...CONFIG_ACESSIBILIDADE_PADRAO };
+  }
+}
+
+function lerRotaAtual() {
+  const params = new URLSearchParams(window.location.search);
+  const estado = {
+    pathname: window.location.pathname || "/",
+  };
+  for (const chave of PARAMETROS_ROTA) {
+    estado[chave] = params.get(chave) || "";
+  }
+  return estado;
+}
+
 export default function App() {
-  const [form, setForm] = useState(INITIAL_FORM);
+  const [rota, setRota] = useState(lerRotaAtual);
 
-  const [preview, setPreview] = useState({
-    cdd_gerado: "869.93",
-    cutter_gerado: "---",
-    etiqueta_lombada: "869.93 ---",
-  });
+  // Estado Global de Autenticação Administrativa
+  const [autenticado, setAutenticado] = useState(() => Boolean(obterTokenAdmin()));
+  const [usuarioAutenticado, setUsuarioAutenticado] = useState(() => obterUsuarioAdmin());
+  const [verificandoSessao, setVerificandoSessao] = useState(() =>
+    Boolean(obterTokenAdmin())
+  );
 
-  // Status enxuto: { state: "IDLE" | "WORKING" | "OK" | "ERR", code: string, meta: string }
-  const [sysStatus, setSysStatus] = useState({ state: "IDLE", code: "READY", meta: "" });
-  const [ultimoRegistro, setUltimoRegistro] = useState(null);
+  // Estado Global de Acessibilidade Persistido (eMAG + EqualWeb 18 recursos + Cores Personalizadas)
+  const [configAcessibilidade, setConfigAcessibilidade] = useState(
+    carregarConfigAcessibilidade
+  );
+
+  const atualizarConfigAcessibilidade = useCallback((parcial) => {
+    setConfigAcessibilidade((atual) => {
+      const proximo =
+        typeof parcial === "function" ? parcial(atual) : { ...atual, ...parcial };
+
+      // Se nivelAmpliadorTexto mudou diretamente pelo card #15, sincroniza fontScale
+      if (
+        parcial &&
+        typeof parcial === "object" &&
+        "nivelAmpliadorTexto" in parcial &&
+        !("fontScale" in parcial)
+      ) {
+        const nv = Number(proximo.nivelAmpliadorTexto) || 0;
+        proximo.fontScale = nv === 1 ? 115 : nv === 2 ? 130 : nv === 3 ? 145 : 100;
+      }
+      return proximo;
+    });
+  }, []);
+
+  const resetarAcessibilidadeTotal = useCallback(() => {
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setConfigAcessibilidade((atual) => ({
+      ...CONFIG_ACESSIBILIDADE_PADRAO,
+      ladoDrawer: atual.ladoDrawer || "right",
+    }));
+    localStorage.removeItem("sigb_font_scale");
+    localStorage.removeItem("sigb_high_contrast");
+    localStorage.removeItem("sigb_wide_spacing");
+  }, []);
 
   useEffect(() => {
-    const timer = setTimeout(async () => {
-      try {
-        const params = new URLSearchParams({
-          titulo: form.titulo,
-          autor_sobrenome: form.autor_sobrenome,
-          autor_nome: form.autor_nome,
-          tipo_acervo: form.tipo_acervo,
-          categoria_principal: form.categoria_principal,
-          genero_literario: form.genero_literario,
-          origem_autor: form.origem_autor,
-          publico_alvo: form.publico_alvo,
-          subdivisao_literaria: form.subdivisao_literaria
-        });
-        const res = await fetch(`${API_URL}/classificar-preview?${params}`);
-        if (res.ok) {
-          const data = await res.json();
-          setPreview(data);
-        }
-      } catch {
-        // Silencioso durante digitação
-      }
-    }, 200);
+    document.title = "Aracê";
+  }, []);
 
-    return () => clearTimeout(timer);
-  }, [
-    form.titulo,
-    form.autor_sobrenome,
-    form.autor_nome,
-    form.tipo_acervo,
-    form.categoria_principal,
-    form.genero_literario,
-    form.origem_autor,
-    form.publico_alvo,
-    form.subdivisao_literaria
-  ]);
+  // Aplicação Global de Todas as Configurações de Acessibilidade no documentElement e body
+  useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    const cfg = configAcessibilidade;
 
-  const handleChange = (e) => {
-    const { name, value } = e.target;
-    setForm((prev) => ({ ...prev, [name]: value }));
-  };
-
-  const handleAutorBlur = () => {
-    const texto = form.autor_sobrenome.trim();
-    if (!texto || texto.includes(",")) return;
-
-    const partes = texto.split(/\s+/);
-    if (partes.length > 1) {
-      const sufixos = ["FILHO", "NETO", "SOBRINHO", "JUNIOR", "JR"];
-      const ultima = partes[partes.length - 1].toUpperCase().replace(".", "");
-
-      let sobrenome = "";
-      let prenome = "";
-
-      if (sufixos.includes(ultima) && partes.length >= 2) {
-        sobrenome = `${partes[partes.length - 2].toUpperCase()} ${ultima}`;
-        prenome = partes.slice(0, -2).join(" ");
-      } else {
-        sobrenome = partes[partes.length - 1].toUpperCase();
-        prenome = partes.slice(0, -1).join(" ");
-      }
-
-      setForm((prev) => ({
-        ...prev,
-        autor_sobrenome: sobrenome,
-        autor_nome: prev.autor_nome ? `${prev.autor_nome} ${prenome}`.trim() : prenome,
-      }));
-    } else {
-      setForm((prev) => ({ ...prev, autor_sobrenome: texto.toUpperCase() }));
+    try {
+      localStorage.setItem(CHAVE_STORAGE_A11Y, JSON.stringify(cfg));
+      localStorage.setItem("sigb_font_scale", String(cfg.fontScale || 100));
+      localStorage.setItem(
+        "sigb_high_contrast",
+        cfg.altoContrasteEscuro ? "1" : "0"
+      );
+    } catch {
+      // Silencioso caso storage esteja bloqueado
     }
-  };
 
-  const buscarPorIsbn = async () => {
-    const isbnLimpo = form.isbn_issn.replace(/[^0-9X]/gi, "");
-    if (isbnLimpo.length < 10) {
-      setSysStatus({ state: "ERR", code: "ERR_ISBN_LEN", meta: "" });
+    // Escala de fonte combinando fontScale (base 20px = 130%)
+    const escalaBase = Number(cfg.fontScale) || 100;
+    html.style.fontSize = `${(escalaBase / 100) * 20}px`;
+
+    // Classes globais dos 18 recursos no html e body
+    const mapaClasses = [
+      ["a11y-keyboard-nav", Boolean(cfg.navegacaoTeclado)],
+      ["a11y-text-reader", Boolean(cfg.leitorTexto)],
+      ["high-contrast", Boolean(cfg.altoContrasteEscuro)],
+      ["a11y-dark-contrast", Boolean(cfg.altoContrasteEscuro)],
+      ["a11y-light-contrast", Boolean(cfg.altoContrasteClaro)],
+      ["a11y-contrast-boost", Boolean(cfg.modoContraste)],
+      ["a11y-monochrome", Boolean(cfg.monocromatico)],
+      ["a11y-zoom-lens", Boolean(cfg.lupaZoom)],
+      ["a11y-readable-font", Boolean(cfg.fonteLegivel)],
+      ["a11y-image-descriptions", Boolean(cfg.descricoesImagem)],
+      ["a11y-highlight-links", Boolean(cfg.destacarLinks)],
+      ["a11y-highlight-headings", Boolean(cfg.destacarCabecalhos)],
+      ["a11y-highlight-elements", Boolean(cfg.destacarElementos)],
+      ["a11y-large-buttons", Boolean(cfg.ampliarBotoes)],
+      ["a11y-reading-mode", Boolean(cfg.modoLeitura)],
+      ["wide-spacing", Boolean(cfg.modoLeitura)],
+      ["a11y-text-scale-1", Number(cfg.nivelAmpliadorTexto) === 1],
+      ["a11y-text-scale-2", Number(cfg.nivelAmpliadorTexto) === 2],
+      ["a11y-text-scale-3", Number(cfg.nivelAmpliadorTexto) === 3],
+      ["a11y-mute-media", Boolean(cfg.silenciarMidia)],
+      ["a11y-virtual-keyboard-open", Boolean(cfg.tecladoVirtual)],
+      ["a11y-has-custom-bg", Boolean(cfg.corPersonalizadaFundo)],
+      ["a11y-has-custom-heading", Boolean(cfg.corPersonalizadaCabecalhos)],
+      ["a11y-has-custom-text", Boolean(cfg.corPersonalizadaConteudo)],
+    ];
+
+    for (const [classe, ativo] of mapaClasses) {
+      html.classList.toggle(classe, ativo);
+      body.classList.toggle(classe, ativo);
+    }
+
+    // Variáveis CSS de Cores Personalizadas (--custom-bg, --custom-heading, --custom-text)
+    if (cfg.corPersonalizadaFundo) {
+      html.style.setProperty("--custom-bg", cfg.corPersonalizadaFundo);
+    } else {
+      html.style.removeProperty("--custom-bg");
+    }
+
+    if (cfg.corPersonalizadaCabecalhos) {
+      html.style.setProperty("--custom-heading", cfg.corPersonalizadaCabecalhos);
+    } else {
+      html.style.removeProperty("--custom-heading");
+    }
+
+    if (cfg.corPersonalizadaConteudo) {
+      html.style.setProperty("--custom-text", cfg.corPersonalizadaConteudo);
+    } else {
+      html.style.removeProperty("--custom-text");
+    }
+  }, [configAcessibilidade]);
+
+  useEffect(() => {
+    const aoMudarHistorico = () => {
+      setRota(lerRotaAtual());
+    };
+    window.addEventListener("popstate", aoMudarHistorico);
+    return () => window.removeEventListener("popstate", aoMudarHistorico);
+  }, []);
+
+  // Valida o token armazenado junto ao backend na inicialização
+  useEffect(() => {
+    const token = obterTokenAdmin();
+    if (!token) {
+      setAutenticado(false);
+      setUsuarioAutenticado("");
+      setVerificandoSessao(false);
       return;
     }
 
-    setSysStatus({ state: "WORKING", code: "FETCHING_ISBN", meta: isbnLimpo });
-
-    try {
-      const res = await fetch(`${API_URL}/isbn/${isbnLimpo}`);
-      const data = await res.json();
-
-      if (!res.ok) {
-        setSysStatus({ state: "ERR", code: `HTTP_${res.status}`, meta: "NOT_FOUND" });
-        return;
-      }
-
-      setForm((prev) => ({
-        ...prev,
-        tipo_acervo: data.tipo_acervo || prev.tipo_acervo,
-        isbn_issn: isbnLimpo,
-        titulo: data.titulo || prev.titulo,
-        subtitulo: data.subtitulo ?? prev.subtitulo,
-        autor_sobrenome: data.autor_sobrenome || prev.autor_sobrenome,
-        autor_nome: data.autor_nome ?? prev.autor_nome,
-        editora: data.editora || prev.editora,
-        ano_publicacao: data.ano_publicacao ? String(data.ano_publicacao) : prev.ano_publicacao,
-        paginas: data.paginas ? String(data.paginas) : prev.paginas,
-        capa_url: data.capa_url || prev.capa_url,
-        categoria_principal: data.categoria_principal || prev.categoria_principal,
-        genero_literario: data.genero_literario || prev.genero_literario,
-        origem_autor: data.origem_autor || prev.origem_autor,
-        publico_alvo: data.publico_alvo || "adulto",
-        subdivisao_literaria: data.subdivisao_literaria ?? "",
-        cdd_manual: data.cdd_oficial && data.publico_alvo !== "infantil" ? data.cdd_oficial : "",
-      }));
-
-      if (data.cdd_sugerido || data.cutter_sugerido) {
-        const cddPrev = data.cdd_sugerido || "869.93";
-        const cutPrev = data.cutter_sugerido || "---";
-        setPreview({
-          cdd_gerado: cddPrev,
-          cutter_gerado: cutPrev,
-          etiqueta_lombada: `${cddPrev} ${cutPrev}`,
-        });
-      }
-
-      if (data.ja_cadastrado) {
-        setSysStatus({ state: "ERR", code: "HTTP_409_EXISTS", meta: `ID #${data.obra_id}` });
-      } else {
-        setSysStatus({ state: "OK", code: "200_OK", meta: data.fonte || "API" });
-      }
-    } catch {
-      setSysStatus({ state: "ERR", code: "ERR_NET_REFUSED", meta: "" });
-    }
-  };
-
-  const handleUploadCapa = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setSysStatus({ state: "WORKING", code: "CONVERTING_WEBP", meta: "" });
-    const formData = new FormData();
-    formData.append("arquivo", file);
-
-    try {
-      const res = await fetch(`${API_URL}/upload-capa`, {
-        method: "POST",
-        body: formData,
+    let ativo = true;
+    fetchAutenticado(`${API_URL}/auth/me`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!ativo) return;
+        if (data && data.autenticado) {
+          setAutenticado(true);
+          setUsuarioAutenticado(data.usuario || "admin");
+        } else {
+          limparSessaoAdmin();
+          setAutenticado(false);
+          setUsuarioAutenticado("");
+        }
+      })
+      .catch(() => {
+        // Mantém estado local caso haja oscilação momentânea
+      })
+      .finally(() => {
+        if (ativo) setVerificandoSessao(false);
       });
-      const data = await res.json();
-      if (res.ok) {
-        setForm((prev) => ({ ...prev, capa_url: data.capa_url }));
-        setSysStatus({ state: "OK", code: "WEBP_READY", meta: "" });
-      } else {
-        setSysStatus({ state: "ERR", code: `HTTP_${res.status}`, meta: "IMG_ERR" });
-      }
-    } catch {
-      setSysStatus({ state: "ERR", code: "ERR_UPLOAD", meta: "" });
-    }
-  };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setSysStatus({ state: "WORKING", code: "COMMITTING_DB", meta: "" });
-
-    const payload = {
-      ...form,
-      isbn_issn: form.isbn_issn.trim() || null,
-      subtitulo: form.subtitulo.trim() || null,
-      editora: form.editora.trim() || null,
-      ano_publicacao: form.ano_publicacao ? parseInt(form.ano_publicacao, 10) : null,
-      paginas: form.paginas ? parseInt(form.paginas, 10) : null,
-      quantidade_exemplares: parseInt(form.quantidade_exemplares, 10) || 1,
-      cdd_manual: form.cdd_manual.trim() || null,
-      cutter_manual: form.cutter_manual.trim() || null,
+    return () => {
+      ativo = false;
     };
+  }, []);
 
-    try {
-      const res = await fetch(`${API_URL}/obras`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+  const navegarPara = useCallback((pathname, atualizacoesQuery = null) => {
+    const params = new URLSearchParams(window.location.search);
 
-      if (!res.ok) {
-        setSysStatus({ state: "ERR", code: `HTTP_${res.status}`, meta: "DB_REJECTED" });
-        return;
+    if (atualizacoesQuery && typeof atualizacoesQuery === "object") {
+      for (const [chave, valor] of Object.entries(atualizacoesQuery)) {
+        if (valor !== undefined && valor !== null && String(valor) !== "") {
+          params.set(chave, String(valor));
+        } else {
+          params.delete(chave);
+        }
       }
-
-      const data = await res.json();
-      setUltimoRegistro(data);
-      setSysStatus({
-        state: "OK",
-        code: "201_CREATED",
-        meta: `ID #${data.obra_id} (${data.tombos_gerados[0]})`,
-      });
-    } catch {
-      setSysStatus({ state: "ERR", code: "ERR_NET_REFUSED", meta: "" });
     }
-  };
 
-  const limparFormulario = () => {
-    setForm(INITIAL_FORM);
-    setPreview({ cdd_gerado: "869.93", cutter_gerado: "---", etiqueta_lombada: "869.93 ---" });
-    setSysStatus({ state: "IDLE", code: "READY", meta: "" });
-  };
+    if (pathname.startsWith("/admin") || pathname === "/login") {
+      window.history.pushState({}, "", pathname);
+      setRota(lerRotaAtual());
+      return;
+    }
+
+    const searchStr = params.toString();
+    const urlFinal = searchStr ? `${pathname}?${searchStr}` : pathname;
+    window.history.pushState({}, "", urlFinal);
+    setRota(lerRotaAtual());
+  }, []);
+
+  const encerrarSessao = useCallback(() => {
+    limparSessaoAdmin();
+    setAutenticado(false);
+    setUsuarioAutenticado("");
+    fetch(`${API_URL}/auth/logout`, { method: "POST" }).catch(() => {});
+    window.history.pushState({}, "", "/login");
+    setRota(lerRotaAtual());
+  }, []);
+
+  // Redirecionamento automático de segurança para rotas protegidas /admin/*
+  useEffect(() => {
+    if (verificandoSessao) return;
+    if (rota.pathname.startsWith("/admin") && !autenticado) {
+      window.history.replaceState({}, "", "/login");
+      setRota(lerRotaAtual());
+    } else if (rota.pathname === "/login" && autenticado) {
+      window.history.replaceState({}, "", "/admin");
+      setRota(lerRotaAtual());
+    }
+  }, [rota.pathname, autenticado, verificandoSessao]);
+
+  const matchLivro = rota.pathname.match(/^\/livro\/(\d+)$/);
+
+  let paginaRenderizada = null;
+  if (rota.pathname === "/login") {
+    paginaRenderizada = (
+      <PaginaLogin
+        navegarPara={navegarPara}
+        aoAutenticarSucesso={({ usuario }) => {
+          setAutenticado(true);
+          setUsuarioAutenticado(usuario || "admin");
+          navegarPara("/admin");
+        }}
+      />
+    );
+  } else if (rota.pathname.startsWith("/admin")) {
+    if (verificandoSessao) {
+      paginaRenderizada = (
+        <div className="public-container">
+          <div className="state-box" role="status">
+            Verificando credenciais de acesso...
+          </div>
+        </div>
+      );
+    } else if (!autenticado) {
+      paginaRenderizada = (
+        <PaginaLogin
+          navegarPara={navegarPara}
+          aoAutenticarSucesso={({ usuario }) => {
+            setAutenticado(true);
+            setUsuarioAutenticado(usuario || "admin");
+            navegarPara("/admin");
+          }}
+        />
+      );
+    } else if (rota.pathname === "/admin/mapa") {
+      paginaRenderizada = (
+        <PaginaAdminMapa
+          navegarPara={navegarPara}
+          aoSessaoExpirada={encerrarSessao}
+        />
+      );
+    } else {
+      paginaRenderizada = (
+        <PaginaAdmin
+          navegarPara={navegarPara}
+          aoSessaoExpirada={encerrarSessao}
+        />
+      );
+    }
+  } else if (rota.pathname === "/busca") {
+    paginaRenderizada = <PaginaBusca rota={rota} navegarPara={navegarPara} />;
+  } else if (matchLivro) {
+    paginaRenderizada = (
+      <PaginaLivro
+        obraId={Number(matchLivro[1])}
+        rota={rota}
+        navegarPara={navegarPara}
+      />
+    );
+  } else {
+    paginaRenderizada = <LandingPage rota={rota} navegarPara={navegarPara} />;
+  }
+
+  const fontScaleAtual = Number(configAcessibilidade.fontScale) || 100;
 
   return (
-    <div className="workstation">
-      {/* BARRA SUPERIOR COMPACTA COM TELEMETRIA DE STATUS */}
-      <header className="topbar">
-        <div className="brand">
-          <span className="brand-dot" />
-          <strong>SISTEMABIBLIO</strong>
-          <span className="brand-tag">CATALOGAÇÃO</span>
-        </div>
-
-        <div className="telemetry">
-          {ultimoRegistro && (
-            <div className="last-commit">
-              ÚLTIMO REGISTRO: <strong>#{ultimoRegistro.obra_id}</strong> [{ultimoRegistro.etiqueta_chamada}] —{" "}
-              {ultimoRegistro.tombos_gerados.join(", ")}
-            </div>
-          )}
-          <div className={`status-pill status-${sysStatus.state.toLowerCase()}`}>
-            <span className="status-code">{sysStatus.code}</span>
-            {sysStatus.meta && <span className="status-meta">{sysStatus.meta}</span>}
-          </div>
-        </div>
-      </header>
-
-      {/* GRID FULL-SCREEN EM 3 COLUNAS */}
-      <form className="workspace-grid" onSubmit={handleSubmit}>
-        {/* COLUNA 1: IDENTIFICAÇÃO, AUTORIA E DADOS FÍSICOS */}
-        <section className="panel">
-          <div className="panel-header">
-            <h3>Identificação & Metadados</h3>
-            <button type="button" className="btn-ghost" onClick={limparFormulario}>
-              Limpar
-            </button>
-          </div>
-
-          <div className="grid-row cols-3">
-            <div className="field">
-              <label>Tipo</label>
-              <select name="tipo_acervo" value={form.tipo_acervo} onChange={handleChange}>
-                <option value="livro">Livro</option>
-                <option value="periodico">Periódico</option>
-                <option value="quadrinho">Quadrinho / HQ</option>
-              </select>
-            </div>
-
-            <div className="field span-2">
-              <label>ISBN / ISSN</label>
-              <div className="input-group">
-                <input
-                  type="text"
-                  name="isbn_issn"
-                  placeholder="978..."
-                  value={form.isbn_issn}
-                  onChange={handleChange}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      buscarPorIsbn();
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="btn-action"
-                  onClick={buscarPorIsbn}
-                  disabled={sysStatus.state === "WORKING"}
-                >
-                  Fetch
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid-row cols-3">
-            <div className="field span-2">
-              <label>Título Principal *</label>
-              <input
-                type="text"
-                name="titulo"
-                required
-                value={form.titulo}
-                onChange={handleChange}
-              />
-            </div>
-
-            <div className="field">
-              <label>Subtítulo</label>
-              <input
-                type="text"
-                name="subtitulo"
-                value={form.subtitulo}
-                onChange={handleChange}
-              />
-            </div>
-          </div>
-
-          <div className="grid-row cols-2">
-            <div className="field">
-              <label>Sobrenome (ou Nome Completo) *</label>
-              <input
-                type="text"
-                name="autor_sobrenome"
-                required
-                value={form.autor_sobrenome}
-                onChange={handleChange}
-                onBlur={handleAutorBlur}
-              />
-            </div>
-
-            <div className="field">
-              <label>Prenome / Nome</label>
-              <input
-                type="text"
-                name="autor_nome"
-                value={form.autor_nome}
-                onChange={handleChange}
-              />
-            </div>
-          </div>
-
-          <div className="divider" />
-
-          <div className="grid-row cols-3">
-            <div className="field span-2">
-              <label>Editora</label>
-              <input type="text" name="editora" value={form.editora} onChange={handleChange} />
-            </div>
-
-            <div className="field">
-              <label>Edição</label>
-              <input type="text" name="edicao" value={form.edicao} onChange={handleChange} />
-            </div>
-          </div>
-
-          <div className="grid-row cols-4">
-            <div className="field">
-              <label>Ano</label>
-              <input
-                type="number"
-                name="ano_publicacao"
-                min="1450"
-                max="2026"
-                value={form.ano_publicacao}
-                onChange={handleChange}
-              />
-            </div>
-
-            <div className="field">
-              <label>Páginas</label>
-              <input
-                type="number"
-                name="paginas"
-                min="1"
-                value={form.paginas}
-                onChange={handleChange}
-              />
-            </div>
-
-            <div className="field">
-              <label>Idioma</label>
-              <input type="text" name="idioma" value={form.idioma} onChange={handleChange} />
-            </div>
-
-            <div className="field">
-              <label>Exemplares</label>
-              <input
-                type="number"
-                name="quantidade_exemplares"
-                min="1"
-                max="50"
-                value={form.quantidade_exemplares}
-                onChange={handleChange}
-              />
-            </div>
-          </div>
-        </section>
-
-        {/* COLUNA 2: PARÂMETROS DE CLASSIFICAÇÃO E OVERRIDE */}
-        <section className="panel">
-          <div className="panel-header">
-            <h3>Classificação Bibliográfica</h3>
-          </div>
-
-          <div className="grid-row cols-2">
-            <div className="field">
-              <label>Público-Alvo</label>
-              <select name="publico_alvo" value={form.publico_alvo} onChange={handleChange}>
-                <option value="adulto">Adulto / Geral</option>
-                <option value="infantil">Infantojuvenil (028.5)</option>
-              </select>
-            </div>
-
-            <div className="field">
-              <label>Coleção / Locação</label>
-              <input type="text" name="colecao" value={form.colecao} onChange={handleChange} />
-            </div>
-          </div>
-
-          <div className="grid-row cols-1">
-            <div className="field">
-              <label>Classe Temática (CDD)</label>
-              <select name="categoria_principal" value={form.categoria_principal} onChange={handleChange}>
-                <optgroup label="Literatura">
-                  <option value="literatura">Literatura (800)</option>
-                </optgroup>
-                <optgroup label="Ciências Humanas e Sociais">
-                  <option value="filosofia">Filosofia (100)</option>
-                  <option value="psicologia">Psicologia (150)</option>
-                  <option value="autoajuda">Autoajuda (158.1)</option>
-                  <option value="etica">Ética (170)</option>
-                  <option value="religiao">Religião (200)</option>
-                  <option value="teologia_crista">Teologia Cristã (230)</option>
-                  <option value="espiritismo">Espiritismo (133.9)</option>
-                  <option value="sociologia">Sociologia (301)</option>
-                  <option value="politica">Ciência Política (320)</option>
-                  <option value="economia">Economia (330)</option>
-                  <option value="direito">Direito (340)</option>
-                  <option value="administracao_publica">Administração Pública (350)</option>
-                  <option value="educacao">Educação / Pedagogia (370)</option>
-                  <option value="folclore">Folclore (398)</option>
-                </optgroup>
-                <optgroup label="História, Geografia e Biografia">
-                  <option value="historia_geral">História Geral (909)</option>
-                  <option value="historia_antiga">História Antiga (930)</option>
-                  <option value="historia_europa">História da Europa (940)</option>
-                  <option value="historia_brasil">História do Brasil (981)</option>
-                  <option value="historia_rs">História Regional / RS (981.65)</option>
-                  <option value="geografia_viagens">Geografia e Viagens (910)</option>
-                  <option value="geografia_brasil">Geografia do Brasil (918.1)</option>
-                  <option value="biografia">Biografia (920)</option>
-                </optgroup>
-                <optgroup label="Exatas, Saúde e Tecnologia">
-                  <option value="computacao">Computação (004)</option>
-                  <option value="programacao">Programação (005)</option>
-                  <option value="ciencias">Ciências Naturais (500)</option>
-                  <option value="matematica">Matemática (510)</option>
-                  <option value="astronomia">Astronomia (520)</option>
-                  <option value="fisica">Física (530)</option>
-                  <option value="quimica">Química (540)</option>
-                  <option value="biologia">Biologia (570)</option>
-                  <option value="botanica">Botânica (580)</option>
-                  <option value="zoologia">Zoologia (590)</option>
-                  <option value="medicina_saude">Medicina e Saúde (610)</option>
-                  <option value="engenharia">Engenharia (620)</option>
-                  <option value="agricultura">Agricultura (630)</option>
-                  <option value="culinaria">Culinária (641.5)</option>
-                  <option value="administracao_empresas">Administração e Negócios (658)</option>
-                </optgroup>
-                <optgroup label="Linguística, Artes e Esportes">
-                  <option value="linguistica">Linguística (410)</option>
-                  <option value="lingua_portuguesa">Língua Portuguesa (469)</option>
-                  <option value="lingua_inglesa">Língua Inglesa (420)</option>
-                  <option value="artes">Artes (700)</option>
-                  <option value="arquitetura">Arquitetura (720)</option>
-                  <option value="quadrinhos_mangas">Quadrinhos / Mangás (741.5)</option>
-                  <option value="musica">Música (780)</option>
-                  <option value="cinema_teatro">Cinema e Teatro (791)</option>
-                  <option value="esportes">Esportes (796)</option>
-                  <option value="enciclopedia">Enciclopédias (030)</option>
-                  <option value="jornalismo">Jornalismo (070)</option>
-                </optgroup>
-              </select>
-            </div>
-          </div>
-
-          {form.categoria_principal === "literatura" && form.publico_alvo !== "infantil" && (
-            <div className="sub-panel">
-              <div className="grid-row cols-2">
-                <div className="field">
-                  <label>Origem Literária</label>
-                  <select name="origem_autor" value={form.origem_autor} onChange={handleChange}>
-                    <optgroup label="Língua Portuguesa">
-                      <option value="brasileira">Brasileira (869.9)</option>
-                      <option value="portuguesa">Portuguesa (869)</option>
-                      <option value="angolana_mocambicana">Lusófona Africana (869.89)</option>
-                    </optgroup>
-                    <optgroup label="Américas e Europa Ocidental">
-                      <option value="americana">Norte-Americana (81)</option>
-                      <option value="canadense">Canadense (819)</option>
-                      <option value="inglesa">Inglesa / Britânica (82)</option>
-                      <option value="alema">Alemã (83)</option>
-                      <option value="nordica_escandinava">Nórdica / Escandinava (839.5)</option>
-                      <option value="francesa">Francesa (84)</option>
-                      <option value="italiana">Italiana (85)</option>
-                      <option value="espanhola">Espanhola (86)</option>
-                      <option value="latino_americana">Hispano / Latino-Americana (868.99)</option>
-                    </optgroup>
-                    <optgroup label="Clássica, Leste Europeu e Oriente">
-                      <option value="classica_latina">Clássica Latina (87)</option>
-                      <option value="classica_grega">Clássica Grega (88)</option>
-                      <option value="russa_eslava">Russa / Eslava (891.7)</option>
-                      <option value="polonesa_tcheca">Polonesa / Tcheca (891.8)</option>
-                      <option value="hebraica_judaica">Hebraica / Judaica (892.4)</option>
-                      <option value="arabe">Árabe / Persa (892.7)</option>
-                      <option value="chinesa">Chinesa (895.1)</option>
-                      <option value="japonesa">Japonesa (895.6)</option>
-                      <option value="africana">Africana Geral (896)</option>
-                      <option value="outras">Outras Origens (89)</option>
-                    </optgroup>
-                  </select>
-                </div>
-
-                <div className="field">
-                  <label>Forma Literária (Tabela 3)</label>
-                  <select name="genero_literario" value={form.genero_literario} onChange={handleChange}>
-                    <option value="poesia">Poesia (.1)</option>
-                    <option value="teatro_drama">Teatro / Drama (.2)</option>
-                    <option value="romance_ficcao">Romance / Ficção (.3)</option>
-                    <option value="conto_novela">Conto / Novela (.3)</option>
-                    <option value="cronica_ensaio">Crônica / Ensaio (.4)</option>
-                    <option value="discursos">Discursos / Oratória (.5)</option>
-                    <option value="cartas">Cartas / Epistolar (.6)</option>
-                    <option value="humor_satira">Humor / Sátira (.7)</option>
-                    <option value="miscelanea">Miscelânea / Prosa Poética / Diários (.8)</option>
-                    <option value="antologia_colecao">Antologia / Coletânea (.08)</option>
-                    <option value="historia_critica">História e Crítica Literária (.09)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid-row cols-1" style={{ marginTop: "0.6rem" }}>
-                <div className="field">
-                  <label>Período / Subdivisão Específica (Opcional)</label>
-                  <select name="subdivisao_literaria" value={form.subdivisao_literaria} onChange={handleChange}>
-                    <option value="">Padrão (Sem subdivisão de período)</option>
-                    <option value="1">Período 1 — Origens / Idade Média (.x1)</option>
-                    <option value="2">Período 2 — Renascimento / Quinhentismo (.x2)</option>
-                    <option value="3">Período 3 — Seiscentismo / Barroco (.x3)</option>
-                    <option value="4">Período 4 — Setecentismo / Neoclassicismo (.x4)</option>
-                    <option value="5">Período 5 — Século XIX / Romantismo (.x5)</option>
-                    <option value="6">Período 6 — Realismo / Simbolismo (.x6)</option>
-                    <option value="7">Período 7 / Subtipo .x7 — Modernismo / Séc. XX (.x7)</option>
-                    <option value="8">Período 8 / Subtipo .x8 — Contemporâneo (.x8)</option>
-                    <option value="9">Período 9 / Subtipo .x9 — Século XXI (.x9)</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-          )}
-          <div className="divider" />
-
-          <div className="panel-header">
-            <h3>Override Manual</h3>
-          </div>
-
-          <div className="grid-row cols-2">
-            <div className="field">
-              <label>CDD Manual</label>
-              <input
-                type="text"
-                name="cdd_manual"
-                placeholder={preview.cdd_gerado}
-                value={form.cdd_manual}
-                onChange={handleChange}
-              />
-            </div>
-
-            <div className="field">
-              <label>Cutter Manual</label>
-              <input
-                type="text"
-                name="cutter_manual"
-                placeholder={preview.cutter_gerado}
-                value={form.cutter_manual}
-                onChange={handleChange}
-              />
-            </div>
-          </div>
-
-          <div className="abnt-box">
-            <span className="abnt-label">ENTRADA ABNT</span>
-            <span className="abnt-value">
-              {form.autor_sobrenome
-                ? `${form.autor_sobrenome}${form.autor_nome ? `, ${form.autor_nome}` : ""}`
-                : "—"}
-            </span>
-          </div>
-        </section>
-
-        {/* COLUNA 3: CAPA WEBP, LOMBADA E AÇÃO DE COMMIT */}
-        <section className="panel preview-column">
-          <div className="panel-header">
-            <h3>Inspeção Visual</h3>
-          </div>
-
-          <div className="inspection-split">
-            {/* CAPA */}
-            <div className="cover-slot">
-              {form.capa_url ? (
-                <img
-                  src={form.capa_url.startsWith("/static") ? `http://localhost:8000${form.capa_url}` : form.capa_url}
-                  alt="Capa"
-                  className="cover-img"
-                />
-              ) : (
-                <div className="cover-empty">NO_COVER</div>
-              )}
-              <label className="btn-upload">
-                Upload WebP
-                <input type="file" accept="image/*" onChange={handleUploadCapa} hidden />
-              </label>
-            </div>
-
-            {/* ETIQUETA DE LOMBADA */}
-            <div className="spine-wrapper">
-              <div className="spine-tag">
-                <div className="spine-top">{form.colecao.toUpperCase()}</div>
-                <div className="spine-cdd">{form.cdd_manual || preview.cdd_gerado}</div>
-                <div className="spine-cutter">{form.cutter_manual || preview.cutter_gerado}</div>
-                <div className="spine-ex">ex. 1</div>
-              </div>
-            </div>
-          </div>
-
-          <div className="commit-zone">
-            <button
-              type="submit"
-              className="btn-primary"
-              disabled={sysStatus.state === "WORKING"}
-            >
-              {sysStatus.state === "WORKING" ? "PROCESSANDO..." : "GRAVAR NO ACERVO"}
-            </button>
-          </div>
-        </section>
-      </form>
-    </div>
+    <LayoutGlobal
+      rota={rota}
+      navegarPara={navegarPara}
+      autenticado={autenticado}
+      usuarioAutenticado={usuarioAutenticado}
+      aoSair={encerrarSessao}
+      fontScale={fontScaleAtual}
+      aumentarFonte={() =>
+        atualizarConfigAcessibilidade((cfg) => {
+          const novaEscala = Math.min(145, (Number(cfg.fontScale) || 100) + 15);
+          const novoNivel =
+            novaEscala >= 145 ? 3 : novaEscala >= 130 ? 2 : novaEscala >= 115 ? 1 : 0;
+          return {
+            ...cfg,
+            fontScale: novaEscala,
+            nivelAmpliadorTexto: novoNivel,
+          };
+        })
+      }
+      diminuirFonte={() =>
+        atualizarConfigAcessibilidade((cfg) => {
+          const novaEscala = Math.max(85, (Number(cfg.fontScale) || 100) - 15);
+          const novoNivel =
+            novaEscala >= 145 ? 3 : novaEscala >= 130 ? 2 : novaEscala >= 115 ? 1 : 0;
+          return {
+            ...cfg,
+            fontScale: novaEscala,
+            nivelAmpliadorTexto: novoNivel,
+          };
+        })
+      }
+      resetarFonte={() =>
+        atualizarConfigAcessibilidade({
+          fontScale: 100,
+          nivelAmpliadorTexto: 0,
+        })
+      }
+      altoContraste={Boolean(configAcessibilidade.altoContrasteEscuro)}
+      alternarAltoContraste={() =>
+        atualizarConfigAcessibilidade((cfg) => ({
+          ...cfg,
+          altoContrasteEscuro: !cfg.altoContrasteEscuro,
+          altoContrasteClaro: false,
+        }))
+      }
+      configAcessibilidade={configAcessibilidade}
+      atualizarConfigAcessibilidade={atualizarConfigAcessibilidade}
+      resetarAcessibilidadeTotal={resetarAcessibilidadeTotal}
+    >
+      {paginaRenderizada}
+    </LayoutGlobal>
   );
 }
